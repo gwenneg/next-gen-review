@@ -1,19 +1,36 @@
+/* Colors for light and dark. Each level has a strong color (text, bars) and a soft one (backgrounds). */
 :root {
   font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
   color-scheme: light dark;
   line-height: 1.5;
+  --bg: light-dark(#f4f6f9, #0d1117);
+  --panel: light-dark(#ffffff, #161b22);
+  --border: light-dark(#d8dee4, #30363d);
+  --muted: light-dark(#59636e, #9198a1);
+  --good: light-dark(#1a7f37, #3fb950);
+  --warn: light-dark(#9a6700, #d29922);
+  --bad: light-dark(#cf222e, #f85149);
+  --info: light-dark(#0969da, #4493f8);
+  --watch: light-dark(#8250df, #ab7df8);
+  --none: var(--muted);
 }
 
+/* The page uses the full width of the screen. */
 body {
-  margin: 0 auto;
-  max-width: 60rem;
-  padding: 1.5rem;
+  margin: 0;
+  padding: 1.5rem 2rem;
+  background: var(--bg);
 }
 
 header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.4rem;
 }
 
 .status {
@@ -32,11 +49,11 @@ header {
 }
 
 .dot.ok {
-  background: #1a7f37;
+  background: var(--good);
 }
 
 .dot.bad {
-  background: #cf222e;
+  background: var(--bad);
 }
 
 .section-head {
@@ -46,19 +63,60 @@ header {
 }
 
 .meta {
-  color: GrayText;
+  color: var(--muted);
   font-size: 0.875rem;
 }
 
-.prs,
 .repos {
   list-style: none;
   padding: 0;
 }
 
-.pr {
-  padding: 0.6rem 0;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+section {
+  margin-top: 1.5rem;
+}
+
+section.panel {
+  padding: 0.2rem 1.2rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+}
+
+/* The levels, for the pills and stat tiles. */
+.good { --level: var(--good); }
+.warn { --level: var(--warn); }
+.bad { --level: var(--bad); }
+.info { --level: var(--info); }
+.none { --level: var(--none); }
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.05rem 0.55rem;
+  border-radius: 1rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+  color: var(--level, var(--muted));
+  background: color-mix(in srgb, var(--level, var(--muted)) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--level, var(--muted)) 35%, transparent);
+}
+
+/* A review in progress: its pill's dot pulses. */
+.pill.live::before {
+  content: '';
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% { opacity: 0.25; }
 }
 
 .tag {
@@ -70,27 +128,260 @@ header {
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
 
-.reason-requested {
-  background: color-mix(in srgb, #0969da 25%, transparent);
+.tag.reason-requested {
+  background: color-mix(in srgb, var(--info) 22%, transparent);
 }
 
-.reason-new_commits {
-  background: color-mix(in srgb, #9a6700 25%, transparent);
+.tag.reason-new_commits {
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
 }
 
-.add,
-.ci-success {
-  color: #1a7f37;
+.tag.reason-watched {
+  background: color-mix(in srgb, var(--watch) 22%, transparent);
+}
+
+.add {
+  color: var(--good);
 }
 
 .del,
-.ci-failure,
-.ci-error {
-  color: #cf222e;
+.error {
+  color: var(--bad);
 }
 
-.error {
-  color: #cf222e;
+/* The queue in numbers. */
+.summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.75rem;
+  margin: 0.5rem 0 1rem;
+}
+
+.summary .stat {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--level, var(--border));
+}
+
+.summary .stat-value {
+  font-size: 1.8rem;
+}
+
+/* Two PR cards per row, one on narrow screens. */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  list-style: none;
+  padding: 0;
+}
+
+@media (max-width: 52rem) {
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The card's left edge shows why the PR is waiting. */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1rem 1.1rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--watch);
+  border-radius: 0.6rem;
+}
+
+.card.reason-requested {
+  border-left-color: var(--info);
+}
+
+.card.reason-new_commits {
+  border-left-color: var(--warn);
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.card-head .tag {
+  margin: 0;
+}
+
+.card-head .pill {
+  margin-left: auto;
+}
+
+.card-ref {
+  color: var(--info);
+  text-decoration: none;
+  font-size: 0.875rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 1.05rem;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  padding: 0.45rem 0.6rem;
+  border-radius: 0.45rem;
+  background: color-mix(in srgb, var(--level, var(--muted)) 9%, transparent);
+}
+
+.stat-label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.stat-value {
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--level, inherit);
+}
+
+.stat-sub {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+/* Added lines in green, deleted ones in red. */
+.diffbar {
+  display: block;
+  height: 0.3rem;
+  margin-top: 0.2rem;
+  border-radius: 0.2rem;
+  background: var(--bad);
+  overflow: hidden;
+}
+
+.add-bar {
+  display: block;
+  height: 100%;
+  background: var(--good);
+}
+
+.review-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+
+.review-summary > .pill {
+  align-self: flex-start;
+}
+
+.review-summary p {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.review-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.meter {
+  height: 0.4rem;
+  border-radius: 0.2rem;
+  background: color-mix(in srgb, var(--muted) 20%, transparent);
+  overflow: hidden;
+}
+
+.meter span {
+  display: block;
+  height: 100%;
+  background: var(--info);
+  transition: width 0.4s;
+}
+
+.meter.live span {
+  background: repeating-linear-gradient(45deg, var(--info) 0 0.5rem, color-mix(in srgb, var(--info) 60%, transparent) 0.5rem 1rem);
+}
+
+.card-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: auto;
+  padding-top: 0.2rem;
+}
+
+button.primary {
+  font-weight: 600;
+}
+
+/* The review details: a modal dialog shown as a panel on the right of the page. */
+dialog.drawer {
+  margin: 0 0 0 auto;
+  width: min(52rem, 92vw);
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  padding: 0;
+  border: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: inherit;
+  background: var(--panel);
+  box-shadow: -0.5rem 0 1.5rem rgb(0 0 0 / 0.25);
+}
+
+dialog.drawer::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+
+/* It fills the dialog, so a click on the dialog itself is a click outside the panel. */
+.drawer-body {
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: 1rem 1.5rem 2rem;
+}
+
+/* The page behind an open panel doesn't scroll. */
+html:has(dialog.drawer[open]) {
+  overflow: hidden;
+}
+
+.drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.drawer-head h3 {
+  margin: 0.2rem 0 0;
 }
 
 .review {

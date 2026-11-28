@@ -23,10 +23,11 @@ const statusText: Record<Review['status'], string> = {
 const n = (x: number) => x.toLocaleString('en')
 
 // The review controls of one PR: the latest review's status and result, and a form to start one.
-type Props = { pr: PullRequest; options?: ReviewOptions; latest?: Review; workerConnected: boolean }
+// formOpen shows the form from the start.
+type Props = { pr: PullRequest; options?: ReviewOptions; latest?: Review; workerConnected: boolean; formOpen?: boolean }
 
-export function ReviewPanel({ pr, options, latest, workerConnected }: Props) {
-  const [open, setOpen] = useState(false)
+export function ReviewPanel({ pr, options, latest, workerConnected, formOpen = false }: Props) {
+  const [open, setOpen] = useState(formOpen)
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [postingOpen, setPostingOpen] = useState(false)
