@@ -44,7 +44,7 @@ export function WatchedRepos({ reload }: { reload: number }) {
   }
 
   return (
-    <section>
+    <section className="panel">
       <h2>Watched repos</h2>
       <p className="meta">Open PRs in these repos are listed when they aren't drafts and you haven't reviewed them yet.</p>
       <ul className="repos">
