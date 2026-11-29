@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/github"
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/github"
+	"github.com/gwenneg/nodsure/backend/internal/review"
 )
 
 // fakeDrafts has review 1, ended, on o/r#7 at commit "abc", with one inline comment and one off

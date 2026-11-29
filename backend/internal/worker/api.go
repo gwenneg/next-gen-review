@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/review"
 )
 
 // API calls the api's internal endpoints.

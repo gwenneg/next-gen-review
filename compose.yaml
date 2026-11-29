@@ -1,5 +1,5 @@
 # Production-like stack. For development with hot reload, use `make dev` (adds compose.dev.yaml).
-name: next-gen-review
+name: nodsure
 
 services:
   db:

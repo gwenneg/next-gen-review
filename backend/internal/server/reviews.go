@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
-	"github.com/gwenneg/next-gen-review/backend/internal/store"
+	"github.com/gwenneg/nodsure/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/store"
 )
 
 // ReviewStore is the part of store.Store the review handlers use.

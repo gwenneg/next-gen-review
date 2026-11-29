@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/review"
 )
 
 var (

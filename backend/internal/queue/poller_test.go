@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/github"
+	"github.com/gwenneg/nodsure/backend/internal/github"
 )
 
 type fakeSource struct {

@@ -10,7 +10,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/review"
 )
 
 // The review goes out as GitHub's API takes it, once even when GitHub fails.

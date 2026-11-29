@@ -16,7 +16,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/log"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/db"
+	"github.com/gwenneg/nodsure/backend/internal/db"
 )
 
 // Main starts Postgres, sets *pool and the PG* variables (for code that connects on its own, such

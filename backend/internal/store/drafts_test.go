@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/github"
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/github"
+	"github.com/gwenneg/nodsure/backend/internal/review"
 )
 
 // A review's comments for GitHub: drafted by the AI, edited while the review is ended and not

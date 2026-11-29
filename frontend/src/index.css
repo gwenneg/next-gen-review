@@ -33,6 +33,17 @@ h1 {
   font-size: 1.4rem;
 }
 
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+
+.tagline {
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
 .status {
   display: flex;
   gap: 1rem;

@@ -14,9 +14,9 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/events"
-	"github.com/gwenneg/next-gen-review/backend/internal/github"
-	"github.com/gwenneg/next-gen-review/backend/internal/queue"
+	"github.com/gwenneg/nodsure/backend/internal/events"
+	"github.com/gwenneg/nodsure/backend/internal/github"
+	"github.com/gwenneg/nodsure/backend/internal/queue"
 )
 
 // Pinger is the part of the database pool the health check needs.

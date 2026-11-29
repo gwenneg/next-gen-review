@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/github"
+	"github.com/gwenneg/nodsure/backend/internal/github"
 )
 
 // EventQueueChanged tells the browsers to reload the queue.

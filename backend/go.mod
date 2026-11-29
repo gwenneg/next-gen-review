@@ -1,4 +1,4 @@
-module github.com/gwenneg/next-gen-review/backend
+module github.com/gwenneg/nodsure/backend
 
 go 1.26.7
 

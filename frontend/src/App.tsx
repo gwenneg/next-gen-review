@@ -135,7 +135,10 @@ export default function App() {
   return (
     <>
       <header>
-        <h1>next-gen-review</h1>
+        <div className="brand">
+          <h1>NodSure</h1>
+          <span className="tagline">From not sure to a sure nod.</span>
+        </div>
         <div className="status">
           <Status label="API and database" state={health} />
           <Status label="Live updates" state={live} />

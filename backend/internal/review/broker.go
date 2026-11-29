@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/checkout"
+	"github.com/gwenneg/nodsure/backend/internal/checkout"
 )
 
 const (
