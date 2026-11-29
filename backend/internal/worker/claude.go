@@ -70,6 +70,21 @@ type event struct {
 		Usage usage `json:"usage"`
 	} `json:"message"`
 	Usage *usage `json:"usage"` // in the result event: the whole run's, final
+	// With --include-partial-messages, claude streams each message as it's written.
+	Event struct {
+		Type    string `json:"type"` // message_start, content_block_delta, message_delta, ...
+		Message struct {
+			ID    string `json:"id"`
+			Usage usage  `json:"usage"`
+		} `json:"message"` // in message_start
+		Delta struct {
+			Text        string `json:"text"`
+			PartialJSON string `json:"partial_json"` // a tool call's input
+			// Thinking comes without its text, but with claude's estimate of this delta's tokens.
+			EstimatedTokens *int `json:"estimated_tokens"`
+		} `json:"delta"` // in content_block_delta
+		Usage *usage `json:"usage"` // in message_delta, when the message ends: claude's final count
+	} `json:"event"`
 
 	Result           string          `json:"result"`
 	IsError          bool            `json:"is_error"`
@@ -78,6 +93,26 @@ type event struct {
 }
 
 var errTimeout = errors.New("the review took too long")
+
+// bytesPerToken estimates a message's text and tool input while claude writes it. claude's reviews
+// measured 2.45 to 2.77 bytes per token: 2.5 counts on the high side, so the cap stops a run early
+// rather than late.
+const bytesPerToken = 2.5
+
+// message is what one message of claude has used so far.
+type message struct {
+	usage    review.Usage // claude's final count once the message ended
+	bytes    int          // text and tool input written so far, until the message ends
+	thinking int          // claude's estimate of the thinking so far, until the message ends
+}
+
+// used is the message's usage, with its output estimated until it ends.
+func (m message) used() review.Usage {
+	u := m.usage
+	u.Output = max(u.Output, int(float64(m.bytes)/bytesPerToken)+m.thinking)
+	u.Thinking = max(u.Thinking, m.thinking)
+	return u
+}
 
 // maxLine is the longest line of claude's output the worker reads.
 var maxLine = 64 << 20
@@ -97,7 +132,7 @@ func (c Claude) Run(ctx context.Context, job review.Job, report Report) review.O
 	ctx, cancel := context.WithTimeoutCause(ctx, c.Timeout, errTimeout)
 	defer cancel()
 	args := append([]string{"-p"}, Flags(job.Model, job.Effort)...)
-	args = append(args, "--output-format", "stream-json", "--verbose", "--session-id", job.SessionID,
+	args = append(args, "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--session-id", job.SessionID,
 		"--json-schema", review.OutputSchema)
 	cmd := exec.CommandContext(ctx, c.Bin, args...)
 	cmd.Dir, cmd.Env, cmd.Stdin = job.Dir, c.Env, strings.NewReader(job.Prompt)
@@ -112,9 +147,10 @@ func (c Claude) Run(ctx context.Context, job review.Job, report Report) review.O
 	}
 
 	var (
-		mu                   sync.Mutex                  // the progress goroutine reads usage and may stop the run
-		used                 = map[string]review.Usage{} // per message: claude repeats a message's usage for each content block
-		text                 string                      // the latest text, kept when a run is stopped
+		mu                   sync.Mutex             // the progress goroutine reads usage and may stop the run
+		used                 = map[string]message{} // by id: claude repeats a message's usage for each content block
+		current              string                 // the message being written
+		text                 string                 // the latest text, kept when a run is stopped
 		result               *event
 		stopStatus, stopNote string
 	)
@@ -162,8 +198,27 @@ func (c Claude) Run(ctx context.Context, job review.Job, report Report) review.O
 		}
 		mu.Lock()
 		switch e.Type {
+		case "stream_event":
+			switch ev := e.Event; ev.Type {
+			case "message_start":
+				current = ev.Message.ID
+				used[current] = message{usage: ev.Message.Usage.review()}
+			case "content_block_delta":
+				m := used[current]
+				m.bytes += len(ev.Delta.Text) + len(ev.Delta.PartialJSON)
+				if ev.Delta.EstimatedTokens != nil {
+					m.thinking += *ev.Delta.EstimatedTokens
+				}
+				used[current] = m
+			case "message_delta":
+				if ev.Usage != nil {
+					used[current] = message{usage: ev.Usage.review()}
+				}
+			}
 		case "assistant":
-			used[e.Message.ID] = e.Message.Usage.review()
+			m := used[e.Message.ID]
+			m.usage = e.Message.Usage.review()
+			used[e.Message.ID] = m
 			for _, block := range e.Message.Content {
 				if block.Type == "text" && block.Text != "" {
 					text = block.Text
@@ -215,8 +270,8 @@ func (c Claude) Run(ctx context.Context, job review.Job, report Report) review.O
 				Error: fmt.Sprintf("claude stopped without a result (%v): %s", waitErr, stderr.String())}
 		}
 	}()
-	// The messages' output is counted as they start, so it's far too low: the result's count is
-	// the real one. Without a result, the low count is all there is.
+	// The result's count is claude's own for the whole run. Without one, the messages' counts are
+	// all there is: final for the messages that ended, estimated for the one claude was writing.
 	u := sum(used)
 	if result != nil && result.Usage != nil {
 		u = result.Usage.review()
@@ -230,9 +285,10 @@ func (c Claude) Run(ctx context.Context, job review.Job, report Report) review.O
 	return o
 }
 
-func sum(m map[string]review.Usage) review.Usage {
+func sum(m map[string]message) review.Usage {
 	var total review.Usage
-	for _, u := range m {
+	for _, msg := range m {
+		u := msg.used()
 		total.Input += u.Input
 		total.CacheWrite += u.CacheWrite
 		total.CacheRead += u.CacheRead

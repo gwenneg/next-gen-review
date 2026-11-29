@@ -43,11 +43,17 @@ export function Scorecard({ review }: { review: Review }) {
 export function UsageDetails({ review }: { review: Review }) {
   const u = review.usage
   if (!u) return <span className="meta">{n(review.tokensUsed)} tokens</span>
+  // Without claude's result, the run stopped early: the message it was writing is only estimated.
+  const stopped = u.costUsd === null
   const cost = u.costUsd === null ? 'cost unknown: the run stopped early' : `${usd(u.costUsd)} at API list price`
   return (
     <details className="usage">
       <summary>
-        <strong>{n(review.tokensUsed)} tokens</strong> · {cost}
+        <strong>
+          {stopped && 'about '}
+          {n(review.tokensUsed)} tokens
+        </strong>{' '}
+        · {cost}
       </summary>
       <table>
         <tbody>
@@ -76,6 +82,7 @@ export function UsageDetails({ review }: { review: Review }) {
       <p>
         The total counts input, cache writes and output, like the token cap. The cost is what the API would charge, as claude
         reports it: your subscription isn't billed per token.
+        {stopped && ' The run stopped before claude gave its final count: the output of its last message is an estimate.'}
       </p>
     </details>
   )
