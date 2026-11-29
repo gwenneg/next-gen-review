@@ -76,12 +76,13 @@ func (c *Client) PullRequest(ctx context.Context, repo string, number int, sha s
 	if cut {
 		whole = completeFiles(diff)
 	}
-	lines, err := review.ParseDiffLines(string(whole))
+	lines, files, err := review.ParseDiff(string(whole))
 	if err != nil {
-		slog.Warn("read the diff's lines: inline comments will go in the main comment", "pr", fmt.Sprintf("%s#%d", repo, number), "error", err)
+		slog.Warn("read the diff: inline comments will go in the main comment, and the changed files aren't checked",
+			"pr", fmt.Sprintf("%s#%d", repo, number), "error", err)
 		lines = review.DiffLines{}
 	}
-	out := review.PR{Repo: repo, Number: number, HeadSHA: sha, Title: pr.Title, Body: pr.Body, Lines: lines,
+	out := review.PR{Repo: repo, Number: number, HeadSHA: sha, Title: pr.Title, Body: pr.Body, Lines: lines, Files: files,
 		Diff: string(diff), DiffTruncated: len(diff) > maxDiff}
 	if out.DiffTruncated {
 		out.Diff = string(diff[:maxDiff])

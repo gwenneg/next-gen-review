@@ -354,6 +354,9 @@ func TestPullRequestLines(t *testing.T) {
 	if !reflect.DeepEqual(pr.Lines, want) {
 		t.Errorf("lines = %v, want %v", pr.Lines, want)
 	}
+	if wantFiles := (review.ChangedFiles{"a.go": false, "z.go": false}); !reflect.DeepEqual(pr.Files, wantFiles) {
+		t.Errorf("files = %v, want %v", pr.Files, wantFiles)
+	}
 
 	// A diff too long to read whole is cut in its last file's hunk: the files before it keep their lines.
 	defer func(n int64) { maxDiffLines = n }(maxDiffLines)
@@ -364,5 +367,12 @@ func TestPullRequestLines(t *testing.T) {
 	}
 	if want := (review.DiffLines{"a.go": want["a.go"]}); !reflect.DeepEqual(pr.Lines, want) {
 		t.Errorf("lines of a cut diff = %v, want %v", pr.Lines, want)
+	}
+
+	// A diff that doesn't parse has no lines, and no files: nil says they couldn't be read.
+	f.diffs["/repos/o/r/pulls/10"] = "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,9 +1,9 @@\n-x\n"
+	pr, err = newTestClient(t, f).PullRequest(t.Context(), "o/r", 10, "new")
+	if err != nil || len(pr.Lines) != 0 || pr.Files != nil {
+		t.Errorf("PullRequest() of a broken diff = lines %v, files %v, %v; want none, nil", pr.Lines, pr.Files, err)
 	}
 }

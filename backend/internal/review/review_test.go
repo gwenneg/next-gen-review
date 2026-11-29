@@ -51,6 +51,20 @@ func TestPrompt(t *testing.T) {
 	if !strings.Contains(p, "The diff was cut here") {
 		t.Error("the truncation note is missing")
 	}
+	// The prompt says what each kind of point the schema allows means.
+	for _, kind := range AttentionKinds {
+		if !strings.Contains(p, "- "+kind+": ") {
+			t.Errorf("the prompt doesn't explain the attention kind %q", kind)
+		}
+	}
+	// And each field of the brief, with each of its levels.
+	for field, levels := range briefLevels {
+		for _, want := range append([]string{"- " + field + ": "}, levels...) {
+			if !strings.Contains(p, want) {
+				t.Errorf("the prompt doesn't explain %q of the brief's %s", want, field)
+			}
+		}
+	}
 	if p := Prompt(pr, "Focus on retries."); !strings.Contains(p, "Context from the maintainer (trusted):\nFocus on retries.") {
 		t.Errorf("the user's context is missing:\n%s", p)
 	}

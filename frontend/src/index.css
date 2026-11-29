@@ -89,6 +89,7 @@ section.panel {
 .bad { --level: var(--bad); }
 .info { --level: var(--info); }
 .none { --level: var(--none); }
+.watch { --level: var(--watch); }
 
 .pill {
   display: inline-flex;
@@ -171,6 +172,7 @@ section.panel {
 .cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start; /* a short card stays short */
   gap: 1rem;
   list-style: none;
   padding: 0;
@@ -186,12 +188,126 @@ section.panel {
 .card {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  padding: 1rem 1.1rem;
+  overflow: hidden;
   background: var(--panel);
   border: 1px solid var(--border);
   border-left: 4px solid var(--watch);
   border-radius: 0.6rem;
+}
+
+.card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 1rem 1.1rem;
+}
+
+/* The suggestion across the top of a reviewed PR's card: red, amber or green. */
+.banner {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.6rem 1.1rem;
+  font-size: 0.85rem;
+  color: var(--level);
+  background: color-mix(in srgb, var(--level) 16%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--level) 35%, transparent);
+}
+
+.banner strong {
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.explain {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+/* The AI's indicators: name, 3 dots, value, why. */
+.scorecard {
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.score {
+  display: grid;
+  grid-template-columns: 6rem 2.6rem 7rem minmax(0, 1fr);
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.85rem;
+}
+
+.score + .score {
+  border-top: 1px solid var(--border);
+}
+
+.score-name {
+  color: var(--muted);
+}
+
+.score-value {
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--level);
+}
+
+.dots {
+  display: flex;
+  gap: 0.2rem;
+}
+
+.dots span {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--border);
+}
+
+.dots span.on {
+  background: var(--level);
+}
+
+/* What a review used: the total, and by kind when opened. */
+.usage {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.usage summary {
+  cursor: pointer;
+}
+
+.usage summary strong {
+  color: CanvasText;
+}
+
+.usage table {
+  margin-top: 0.4rem;
+  border-collapse: collapse;
+}
+
+.usage th,
+.usage td {
+  padding: 0.15rem 0.75rem 0.15rem 0;
+  text-align: left;
+  font-weight: normal;
+}
+
+.usage td:nth-child(2) {
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: CanvasText;
+}
+
+.usage p {
+  margin: 0.4rem 0 0;
 }
 
 .card.reason-requested {
@@ -286,6 +402,56 @@ section.panel {
   background: var(--good);
 }
 
+/* The points of a review to look at: a colored edge per kind. */
+.attention ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attention li {
+  padding: 0.25rem 0.5rem;
+  border-left: 3px solid var(--level);
+  border-radius: 0.2rem;
+  background: color-mix(in srgb, var(--level) 8%, transparent);
+  font-size: 0.875rem;
+}
+
+.attention label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+
+.attention .kind {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--level);
+}
+
+/* A ticked point fades: it's been looked at. */
+.attention li.checked {
+  opacity: 0.6;
+}
+
+.attention li.checked strong {
+  text-decoration: line-through;
+}
+
+.attention li p {
+  margin: 0.2rem 0 0;
+}
+
+.review .attention {
+  margin: 0.6rem 0;
+}
+
 .review-summary {
   display: flex;
   flex-direction: column;
@@ -331,8 +497,7 @@ section.panel {
 .card-actions {
   display: flex;
   gap: 0.5rem;
-  margin-top: auto;
-  padding-top: 0.2rem;
+  margin-left: auto;
 }
 
 button.primary {

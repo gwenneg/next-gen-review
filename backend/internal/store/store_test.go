@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -148,13 +149,22 @@ func TestReviewLifecycle(t *testing.T) {
 	if _, ok, err := s.ClaimReview(ctx); ok || err != nil {
 		t.Errorf("ClaimReview() with nothing queued = %v, %v; want false", ok, err)
 	}
-	if started, err := s.StartReview(ctx, r.ID, "the prompt", nil); !started || err != nil {
+	fromFiles := review.Attention{Kind: review.KindSensitive, Title: "CI workflows", Source: review.SourceFiles}
+	if started, err := s.StartReview(ctx, r.ID, "the prompt", nil, []review.Attention{fromFiles}); !started || err != nil {
 		t.Fatalf("StartReview() = %v, %v", started, err)
 	}
 	if stop, err := s.ReviewProgress(ctx, r.ID, 500); stop || err != nil {
 		t.Errorf("ReviewProgress() = %v, %v; want to go on", stop, err)
 	}
-	if err := s.FinishReview(ctx, r.ID, review.Outcome{Status: review.StatusDone, Result: "## Findings", Tokens: 600}); err != nil {
+	fromModel := review.Attention{Kind: review.KindDecision, Title: "Retry forever?", Detail: "Your call.", Source: review.SourceModel}
+	ticked := fromModel
+	ticked.Checked = true // only the maintainer ticks a point: one the AI sends ticked is stored unticked
+	brief := &review.Brief{Explain: "It retries.", Risk: review.Indicator{Level: "low", Reason: "Small."}}
+	cost := 0.42
+	usage := &review.Usage{Input: 10, CacheWrite: 90, CacheRead: 5000, Output: 500, Thinking: 300, CostUSD: &cost}
+	done := review.Outcome{Status: review.StatusDone, Result: "## Findings", Tokens: 600, Attention: []review.Attention{ticked},
+		Brief: brief, Usage: usage}
+	if err := s.FinishReview(ctx, r.ID, done); err != nil {
 		t.Fatal(err)
 	}
 	// The worker's late report of an ended review is refused, and the outcome stays.
@@ -168,12 +178,31 @@ func TestReviewLifecycle(t *testing.T) {
 		t.Errorf("ReviewProgress() of an unknown review = %v, %v; want stop", stop, err)
 	}
 
+	if got, ok, _ := s.Review(ctx, r.ID); !reflect.DeepEqual(got.Attention, []review.Attention{fromFiles, fromModel}) || !ok {
+		t.Errorf("Review().Attention = %+v, want the files' then the AI's, unticked", got.Attention)
+	}
+	for _, index := range []int{2, -1} {
+		if ok, err := s.CheckAttention(ctx, r.ID, index, true); ok || err != nil {
+			t.Errorf("CheckAttention(%d) = %v, %v; want false: the review has no such point", index, ok, err)
+		}
+	}
+	if ok, err := s.CheckAttention(ctx, r.ID, 1, true); !ok || err != nil {
+		t.Errorf("CheckAttention() = %v, %v; want the point ticked", ok, err)
+	}
+
 	list, err := s.Reviews(ctx, false)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("Reviews() = %+v, %v", list, err)
 	}
 	if got := list[0]; got.Status != review.StatusDone || got.Result != "## Findings" || got.TokensUsed != 700 || got.FinishedAt == nil {
 		t.Errorf("Reviews()[0] = %+v, want done with the worker's result", got)
+	}
+	// The AI's points are added to those from the changed files.
+	if got := list[0].Attention; !reflect.DeepEqual(got, []review.Attention{fromFiles, ticked}) {
+		t.Errorf("Reviews()[0].Attention = %+v, want the files' then the AI's, ticked", got)
+	}
+	if got := list[0]; !reflect.DeepEqual(got.Brief, brief) || !reflect.DeepEqual(got.Usage, usage) {
+		t.Errorf("Reviews()[0] brief %+v, usage %+v; want the outcome's", got.Brief, got.Usage)
 	}
 	again, err := s.CreateReview(ctx, request)
 	if err != nil {
@@ -185,7 +214,8 @@ func TestReviewLifecycle(t *testing.T) {
 	if list, err := s.Reviews(ctx, true); err != nil || len(list) != 1 || list[0].ID != again.ID {
 		t.Errorf("Reviews(active only) = %+v, %v; want only the queued one", list, err)
 	}
-	want := []string{EventQueueChanged, review.EventChanged, review.EventChanged, review.EventChanged, review.EventChanged, review.EventChanged}
+	want := []string{EventQueueChanged, review.EventChanged, review.EventChanged, review.EventChanged, review.EventChanged,
+		review.EventChanged, review.EventChanged}
 	if got := events(t); !slices.Equal(got, want) {
 		t.Errorf("events = %v, want %v: progress reports aren't stored", got, want)
 	}
@@ -226,7 +256,7 @@ func TestCancelReview(t *testing.T) {
 	if c, err := s.CancelRequested(ctx, r.ID); !c || err != nil {
 		t.Errorf("CancelRequested() = %v, %v; want true", c, err)
 	}
-	if started, err := s.StartReview(ctx, r.ID, "prompt", nil); started || err != nil {
+	if started, err := s.StartReview(ctx, r.ID, "prompt", nil, nil); started || err != nil {
 		t.Errorf("StartReview(canceled) = %v, %v; want false", started, err)
 	}
 
@@ -236,7 +266,7 @@ func TestCancelReview(t *testing.T) {
 	}
 	r, _ = s.CreateReview(ctx, request)
 	_, _, _ = s.ClaimReview(ctx)
-	_, _ = s.StartReview(ctx, r.ID, "prompt", nil)
+	_, _ = s.StartReview(ctx, r.ID, "prompt", nil, nil)
 	if ok, err := s.CancelReview(ctx, r.ID); !ok || err != nil {
 		t.Fatalf("CancelReview(running) = %v, %v", ok, err)
 	}
@@ -265,7 +295,7 @@ func setUp(t *testing.T, s *Store) (running, preparing, queued review.Review) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.StartReview(ctx, running.ID, "prompt", nil); err != nil {
+	if _, err := s.StartReview(ctx, running.ID, "prompt", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	return running, preparing, queued
@@ -302,7 +332,7 @@ func TestReviewChangeNeedsItsEvent(t *testing.T) {
 	if _, _, err := s.ClaimReview(ctx); err == nil {
 		t.Error("ClaimReview() succeeded without its event")
 	}
-	if _, err := s.StartReview(ctx, preparing.ID, "prompt", nil); err == nil {
+	if _, err := s.StartReview(ctx, preparing.ID, "prompt", nil, nil); err == nil {
 		t.Error("StartReview() succeeded without its event")
 	}
 	if _, err := s.CancelReview(ctx, queued.ID); err == nil {
@@ -340,12 +370,17 @@ func TestFailInterruptedReviews(t *testing.T) {
 func TestFinishReviewCleansText(t *testing.T) {
 	s := newStore(t)
 	running, _, _ := setUp(t, s)
-	o := review.Outcome{Status: review.StatusFailed, Result: "a\x00b", Error: "create \xff\xfe.txt: file name too long"}
+	o := review.Outcome{Status: review.StatusFailed, Result: "a\x00b", Error: "create \xff\xfe.txt: file name too long",
+		Attention: []review.Attention{{Kind: review.KindUnsure, Title: "Le\x00ak?", Path: "\xff.go"}}}
 	if err := s.FinishReview(t.Context(), running.ID, o); err != nil {
 		t.Fatalf("FinishReview() = %v, want the outcome stored", err)
 	}
 	list, _ := s.Reviews(t.Context(), false)
 	if got := list[len(list)-1]; got.Result != "ab" || got.Error != "create \uFFFD.txt: file name too long" {
 		t.Errorf("stored result %q, error %q", got.Result, got.Error)
+	}
+	// JSONB refuses NUL bytes too.
+	if a := list[len(list)-1].Attention; len(a) != 1 || a[0].Title != "Leak?" || a[0].Path != "\uFFFD.go" {
+		t.Errorf("stored attention %+v", a)
 	}
 }

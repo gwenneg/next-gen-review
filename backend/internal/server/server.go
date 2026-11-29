@@ -86,13 +86,14 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/reviews", d.reviews)
 	mux.HandleFunc("POST /api/reviews", d.startReview)
 	mux.HandleFunc("POST /api/reviews/{id}/cancel", d.cancelReview)
+	mux.HandleFunc("PUT /api/reviews/{id}/attention/{index}", d.checkAttention)
 	mux.HandleFunc("GET /api/reviews/{id}/posting", d.posting(nil))
 	mux.HandleFunc("PUT /api/reviews/{id}/posting/main", d.posting(d.setMain))
 	mux.HandleFunc("POST /api/reviews/{id}/posting/comments", d.posting(d.addComment))
 	mux.HandleFunc("PUT /api/reviews/{id}/posting/comments/{cid}", d.posting(d.setComment))
 	mux.HandleFunc("DELETE /api/reviews/{id}/posting/comments/{cid}", d.posting(d.deleteComment))
 	mux.HandleFunc("POST /api/reviews/{id}/posting/post", d.posting(d.post))
-	// CrossOriginProtection rejects POST and DELETE requests sent by pages on other sites (CSRF).
+	// CrossOriginProtection rejects POST, PUT and DELETE requests sent by pages on other sites (CSRF).
 	return localOnly(http.NewCrossOriginProtection().Handler(mux))
 }
 

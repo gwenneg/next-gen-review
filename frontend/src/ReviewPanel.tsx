@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import Markdown from 'react-markdown'
+import { AttentionList } from './Attention'
 import { PostingPanel } from './Posting'
 import {
   cancelReview,
@@ -66,6 +67,7 @@ export function ReviewPanel({ pr, options, latest, workerConnected, formOpen = f
         </p>
       )}
       {latest?.error && <p className="error">{latest.error}</p>}
+      {latest && latest.attention.length > 0 && <AttentionList review={latest} />}
       {latest?.result && (
         <details open={!active}>
           <summary>{active ? 'Partial output' : 'Review'}</summary>

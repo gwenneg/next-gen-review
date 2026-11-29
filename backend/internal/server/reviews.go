@@ -18,6 +18,7 @@ type ReviewStore interface {
 	CreateReview(ctx context.Context, req review.Request) (review.Review, error)
 	Reviews(ctx context.Context, activeOnly bool) ([]review.Review, error)
 	CancelReview(ctx context.Context, id int64) (bool, error)
+	CheckAttention(ctx context.Context, id int64, index int, checked bool) (bool, error)
 }
 
 // Broker is the part of review.Broker the handlers use.
@@ -95,6 +96,34 @@ func (d Deps) cancelReview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no active review with this id")
 	default:
 		d.Broker.Wake() // a prepared review may be waiting for a busy or missing worker
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// checkAttention ticks or unticks one of a review's points to look at. The index is the point's
+// place in the review's attention list, which only grows.
+func (d Deps) checkAttention(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	index, indexErr := strconv.Atoi(r.PathValue("index"))
+	if err != nil || indexErr != nil {
+		writeError(w, http.StatusBadRequest, "bad review id or point index")
+		return
+	}
+	var body struct {
+		Checked *bool `json:"checked"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil || body.Checked == nil {
+		writeError(w, http.StatusBadRequest, `send JSON like {"checked": true}`)
+		return
+	}
+	ok, err := d.Reviews.CheckAttention(r.Context(), id, index, *body.Checked)
+	switch {
+	case err != nil:
+		slog.Error("check attention", "review", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "could not save the check")
+	case !ok:
+		writeError(w, http.StatusNotFound, "the review has no point with this index")
+	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

@@ -39,6 +39,22 @@ type Claude struct {
 // Report sends the token count to the api and returns whether to stop.
 type Report func(ctx context.Context, tokens int) (stop bool, err error)
 
+// usage is claude's token count of one message, or of the whole run in the result event.
+type usage struct {
+	Input         int `json:"input_tokens"`
+	CacheCreation int `json:"cache_creation_input_tokens"`
+	CacheRead     int `json:"cache_read_input_tokens"`
+	Output        int `json:"output_tokens"`
+	OutputDetails struct {
+		Thinking int `json:"thinking_tokens"`
+	} `json:"output_tokens_details"`
+}
+
+func (u usage) review() review.Usage {
+	return review.Usage{Input: u.Input, CacheWrite: u.CacheCreation, CacheRead: u.CacheRead, Output: u.Output,
+		Thinking: u.OutputDetails.Thinking}
+}
+
 // event holds the fields used from claude's stream-json output.
 type event struct {
 	Type         string `json:"type"`
@@ -50,14 +66,14 @@ type event struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
-		Usage struct {
-			Input         int `json:"input_tokens"`
-			CacheCreation int `json:"cache_creation_input_tokens"`
-			Output        int `json:"output_tokens"`
-		} `json:"usage"`
+		// claude sends it when the message starts: the output it counts so far is a few tokens.
+		Usage usage `json:"usage"`
 	} `json:"message"`
+	Usage *usage `json:"usage"` // in the result event: the whole run's, final
+
 	Result           string          `json:"result"`
 	IsError          bool            `json:"is_error"`
+	CostUSD          *float64        `json:"total_cost_usd"`    // in the result event, at API list price
 	StructuredOutput json.RawMessage `json:"structured_output"` // the answer, checked against review.OutputSchema
 }
 
@@ -96,9 +112,9 @@ func (c Claude) Run(ctx context.Context, job review.Job, report Report) review.O
 	}
 
 	var (
-		mu                   sync.Mutex         // the progress goroutine reads usage and may stop the run
-		usage                = map[string]int{} // tokens per message: claude repeats a message's usage for each content block
-		text                 string             // the latest text, kept when a run is stopped
+		mu                   sync.Mutex                  // the progress goroutine reads usage and may stop the run
+		used                 = map[string]review.Usage{} // per message: claude repeats a message's usage for each content block
+		text                 string                      // the latest text, kept when a run is stopped
 		result               *event
 		stopStatus, stopNote string
 	)
@@ -126,7 +142,7 @@ func (c Claude) Run(ctx context.Context, job review.Job, report Report) review.O
 			case <-t.C:
 			}
 			mu.Lock()
-			tokens := sum(usage)
+			tokens := sum(used).Tokens()
 			mu.Unlock()
 			if halt, err := report(tick, tokens); err == nil && halt {
 				stop(review.StatusCanceled, "")
@@ -147,8 +163,7 @@ func (c Claude) Run(ctx context.Context, job review.Job, report Report) review.O
 		mu.Lock()
 		switch e.Type {
 		case "assistant":
-			u := e.Message.Usage
-			usage[e.Message.ID] = u.Input + u.CacheCreation + u.Output
+			used[e.Message.ID] = e.Message.Usage.review()
 			for _, block := range e.Message.Content {
 				if block.Type == "text" && block.Text != "" {
 					text = block.Text
@@ -157,7 +172,7 @@ func (c Claude) Run(ctx context.Context, job review.Job, report Report) review.O
 		case "result":
 			result = &e
 		}
-		tokens := sum(usage)
+		tokens := sum(used).Tokens()
 		mu.Unlock()
 		if tokens > job.TokenCap {
 			stop(review.StatusCapped, fmt.Sprintf("stopped at the token cap of %d", job.TokenCap))
@@ -171,38 +186,58 @@ func (c Claude) Run(ctx context.Context, job review.Job, report Report) review.O
 	stopTicking()
 	<-ticking
 
-	tokens := sum(usage)
-	switch {
-	case stopStatus != "":
-		return review.Outcome{Status: stopStatus, Result: text, Error: stopNote, Tokens: tokens}
-	case result != nil && !result.IsError:
-		var out review.Output
-		if err := json.Unmarshal(result.StructuredOutput, &out); err != nil || out.Review == "" {
-			// claude may give up on the schema: its last text is all there is, without drafts.
-			if strings.TrimSpace(result.Result) == "" {
-				return review.Outcome{Status: review.StatusFailed, Error: "claude returned no answer", Tokens: tokens}
+	// The tokens are added after, whichever way the run ended.
+	o := func() review.Outcome {
+		switch {
+		case stopStatus != "":
+			return review.Outcome{Status: stopStatus, Result: text, Error: stopNote}
+		case result != nil && !result.IsError:
+			var out review.Output
+			if err := json.Unmarshal(result.StructuredOutput, &out); err != nil || out.Review == "" {
+				// claude may give up on the schema: its last text is all there is, without drafts.
+				if strings.TrimSpace(result.Result) == "" {
+					return review.Outcome{Status: review.StatusFailed, Error: "claude returned no answer"}
+				}
+				return review.Outcome{Status: review.StatusDone, Result: result.Result,
+					Error: "claude didn't return its answer in the expected format: no comments were drafted for GitHub"}
 			}
-			return review.Outcome{Status: review.StatusDone, Result: result.Result, Tokens: tokens,
-				Error: "claude didn't return its answer in the expected format: no comments were drafted for GitHub"}
+			drafts := out.Drafts()
+			return review.Outcome{Status: review.StatusDone, Result: out.Review, Drafts: &drafts,
+				Attention: out.ModelAttention(), Brief: out.Brief}
+		case result != nil:
+			return review.Outcome{Status: review.StatusFailed, Result: text, Error: result.Result}
+		case errors.Is(context.Cause(ctx), errTimeout):
+			return review.Outcome{Status: review.StatusFailed, Result: text, Error: "stopped after " + c.Timeout.String()}
+		case ctx.Err() != nil:
+			return review.Outcome{Status: review.StatusFailed, Result: text, Error: "stopped: the worker was shut down"}
+		default:
+			return review.Outcome{Status: review.StatusFailed, Result: text,
+				Error: fmt.Sprintf("claude stopped without a result (%v): %s", waitErr, stderr.String())}
 		}
-		drafts := out.Drafts()
-		return review.Outcome{Status: review.StatusDone, Result: out.Review, Tokens: tokens, Drafts: &drafts}
-	case result != nil:
-		return review.Outcome{Status: review.StatusFailed, Result: text, Error: result.Result, Tokens: tokens}
-	case errors.Is(context.Cause(ctx), errTimeout):
-		return review.Outcome{Status: review.StatusFailed, Result: text, Error: "stopped after " + c.Timeout.String(), Tokens: tokens}
-	case ctx.Err() != nil:
-		return review.Outcome{Status: review.StatusFailed, Result: text, Error: "stopped: the worker was shut down", Tokens: tokens}
-	default:
-		return review.Outcome{Status: review.StatusFailed, Result: text, Tokens: tokens,
-			Error: fmt.Sprintf("claude stopped without a result (%v): %s", waitErr, stderr.String())}
+	}()
+	// The messages' output is counted as they start, so it's far too low: the result's count is
+	// the real one. Without a result, the low count is all there is.
+	u := sum(used)
+	if result != nil && result.Usage != nil {
+		u = result.Usage.review()
 	}
+	if result != nil {
+		u.CostUSD = result.CostUSD
+	}
+	if u != (review.Usage{}) {
+		o.Tokens, o.Usage = u.Tokens(), &u
+	}
+	return o
 }
 
-func sum(m map[string]int) int {
-	total := 0
-	for _, n := range m {
-		total += n
+func sum(m map[string]review.Usage) review.Usage {
+	var total review.Usage
+	for _, u := range m {
+		total.Input += u.Input
+		total.CacheWrite += u.CacheWrite
+		total.CacheRead += u.CacheRead
+		total.Output += u.Output
+		total.Thinking += u.Thinking
 	}
 	return total
 }

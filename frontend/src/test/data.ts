@@ -53,5 +53,8 @@ export const review = (over: Partial<Review> = {}): Review => ({
   startedAt: null,
   finishedAt: null,
   postedUrl: '',
+  attention: [],
+  brief: null,
+  usage: null,
   ...over,
 })

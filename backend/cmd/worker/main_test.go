@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -150,7 +151,7 @@ func TestServe(t *testing.T) {
 			<-served
 			b.mu.Lock()
 			defer b.mu.Unlock()
-			if got := b.finished[7]; got != tt.want || b.tries != tt.tries {
+			if got := b.finished[7]; !reflect.DeepEqual(got, tt.want) || b.tries != tt.tries {
 				t.Errorf("outcome = %+v after %d reports, want %+v after %d", got, b.tries, tt.want, tt.tries)
 			}
 			if tt.token && len(b.progress) != 1 {

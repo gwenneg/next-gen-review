@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { isActive, type PullRequest, type QueueResponse, type Reason, type Review, type ReviewOptions } from './api'
+import { AttentionList } from './Attention'
+import { Banner, Scorecard, UsageDetails } from './Brief'
 import { ReviewPanel } from './ReviewPanel'
+import { verdict } from './triage'
 
 const ago = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
 const units: [Intl.RelativeTimeFormatUnit, number][] = [
@@ -88,12 +91,15 @@ function Stat({ label, value, level, children }: { label: string; value: string;
   )
 }
 
-// The latest review at a glance: its state, a token meter, and what needs attention.
-function ReviewSummary({ pr, latest, workerConnected }: { pr: PullRequest; latest?: Review; workerConnected: boolean }) {
+// The latest review's state, and the tokens it used: a live meter while it runs.
+function ReviewSummary({ pr, latest, workerConnected, children }: { pr: PullRequest; latest?: Review; workerConnected: boolean; children: ReactNode }) {
   if (!latest) {
     return (
       <div className="review-summary">
-        <span className="pill none">Not reviewed</span>
+        <div className="review-line">
+          <span className="pill none">Not reviewed</span>
+          {children}
+        </div>
       </div>
     )
   }
@@ -113,20 +119,27 @@ function ReviewSummary({ pr, latest, workerConnected }: { pr: PullRequest; lates
             Posted
           </a>
         )}
+        {children}
       </div>
-      <div
-        className={`meter ${active ? 'live' : ''}`}
-        role="meter"
-        aria-label="Tokens used"
-        aria-valuemin={0}
-        aria-valuemax={latest.tokenCap}
-        aria-valuenow={Math.min(latest.tokensUsed, latest.tokenCap)} // a capped review goes over
-      >
-        <span style={{ width: pct(latest.tokensUsed, latest.tokenCap) }} />
-      </div>
-      <span className="meta">
-        {n(latest.tokensUsed)} / {n(latest.tokenCap)} tokens
-      </span>
+      {active ? (
+        <>
+          <div
+            className="meter live"
+            role="meter"
+            aria-label="Tokens used"
+            aria-valuemin={0}
+            aria-valuemax={latest.tokenCap}
+            aria-valuenow={Math.min(latest.tokensUsed, latest.tokenCap)} // a capped review goes over
+          >
+            <span style={{ width: pct(latest.tokensUsed, latest.tokenCap) }} />
+          </div>
+          <span className="meta">
+            {n(latest.tokensUsed)} / {n(latest.tokenCap)} tokens
+          </span>
+        </>
+      ) : (
+        <UsageDetails review={latest} />
+      )}
       {stalled && <p className="error">The worker isn't connected: this review can't start.</p>}
     </div>
   )
@@ -190,7 +203,8 @@ function Details({ pr, onClose, children }: { pr: PullRequest; onClose: () => vo
 
 type CardProps = { pr: PullRequest; options?: ReviewOptions; latest?: Review; workerConnected: boolean }
 
-// One PR as a small dashboard. The review details open over the page, not in the card.
+// One PR as a small dashboard: the suggestion on top, then what the PR does, its numbers, the AI's
+// scorecard and the points to check. The review details open over the page, not in the card.
 function Card({ pr, options, latest, workerConnected }: CardProps) {
   // 'details' opens the review; 'form' opens it with the form to start one.
   const [open, setOpen] = useState<'details' | 'form'>()
@@ -199,61 +213,71 @@ function Card({ pr, options, latest, workerConnected }: CardProps) {
   const total = pr.additions + pr.deletions
   const active = latest && isActive(latest)
   const primary = pr.reasons[0]?.kind ?? 'watched'
+  const v = latest && verdict(pr, latest)
   return (
     <li className={`card reason-${primary}`}>
-      <div className="card-head">
-        <a href={pr.url} target="_blank" rel="noreferrer" className="card-ref">
-          {pr.repo}#{pr.number}
-        </a>
-        {pr.isDraft && <span className="tag">Draft</span>}
-        {c ? (
-          <span className={`pill ${c.level}`}>
-            <span aria-hidden="true">{c.icon}</span> {c.text}
+      {v && <Banner verdict={v} />}
+      <div className="card-body">
+        <div>
+          <div className="card-head">
+            <a href={pr.url} target="_blank" rel="noreferrer" className="card-ref">
+              {pr.repo}#{pr.number}
+            </a>
+            {pr.isDraft && <span className="tag">Draft</span>}
+            {c ? (
+              <span className={`pill ${c.level}`}>
+                <span aria-hidden="true">{c.icon}</span> {c.text}
+              </span>
+            ) : (
+              <span className="pill none">No CI</span>
+            )}
+          </div>
+          <h3 className="card-title" title={pr.title}>
+            {pr.title}
+          </h3>
+          <div className="meta">
+            by {pr.author} · opened {timeAgo(pr.createdAt)} · updated {timeAgo(pr.updatedAt)}
+          </div>
+          <div>
+            {pr.reasons.map((r, i) => (
+              <span
+                key={i}
+                className={`tag reason-${r.kind}`}
+                title={r.kind === 'requested' && r.teams?.length ? `Teams requested on this PR: ${r.teams.join(', ')}` : undefined}
+              >
+                {reasonText(r)}
+              </span>
+            ))}
+          </div>
+        </div>
+        {latest?.brief && <p className="explain">{latest.brief.explain}</p>}
+        <div className="stats">
+          <Stat label="Size" value={s.label} level={s.level}>
+            <span className="add">+{n(pr.additions)}</span> <span className="del">−{n(pr.deletions)}</span>
+            <span className="diffbar" aria-hidden="true">
+              <span className="add-bar" style={{ width: pct(pr.additions, total) }} />
+            </span>
+          </Stat>
+          <Stat label="Files" value={n(pr.changedFiles)} />
+          <Stat label="Age" value={shortAge(pr.createdAt)} level={ageLevel(pr.createdAt)}>
+            open
+          </Stat>
+          <Stat label="Activity" value={shortAge(pr.updatedAt)} level={ageLevel(pr.updatedAt)}>
+            since update
+          </Stat>
+        </div>
+        {latest?.brief && <Scorecard review={latest} />}
+        {latest && latest.attention.length > 0 && <AttentionList review={latest} max={5} />}
+        <ReviewSummary pr={pr} latest={latest} workerConnected={workerConnected}>
+          <span className="card-actions">
+            {latest && <button onClick={() => setOpen('details')}>Details</button>}
+            {!active && options && (
+              <button className="primary" onClick={() => setOpen('form')}>
+                {latest ? 'Review again' : 'Review'}
+              </button>
+            )}
           </span>
-        ) : (
-          <span className="pill none">No CI</span>
-        )}
-      </div>
-      <h3 className="card-title" title={pr.title}>
-        {pr.title}
-      </h3>
-      <div className="meta">
-        by {pr.author} · opened {timeAgo(pr.createdAt)} · updated {timeAgo(pr.updatedAt)}
-      </div>
-      <div>
-        {pr.reasons.map((r, i) => (
-          <span
-            key={i}
-            className={`tag reason-${r.kind}`}
-            title={r.kind === 'requested' && r.teams?.length ? `Teams requested on this PR: ${r.teams.join(', ')}` : undefined}
-          >
-            {reasonText(r)}
-          </span>
-        ))}
-      </div>
-      <div className="stats">
-        <Stat label="Size" value={s.label} level={s.level}>
-          <span className="add">+{n(pr.additions)}</span> <span className="del">−{n(pr.deletions)}</span>
-          <span className="diffbar" aria-hidden="true">
-            <span className="add-bar" style={{ width: pct(pr.additions, total) }} />
-          </span>
-        </Stat>
-        <Stat label="Files" value={n(pr.changedFiles)} />
-        <Stat label="Age" value={shortAge(pr.createdAt)} level={ageLevel(pr.createdAt)}>
-          open
-        </Stat>
-        <Stat label="Activity" value={shortAge(pr.updatedAt)} level={ageLevel(pr.updatedAt)}>
-          since update
-        </Stat>
-      </div>
-      <ReviewSummary pr={pr} latest={latest} workerConnected={workerConnected} />
-      <div className="card-actions">
-        {latest && <button onClick={() => setOpen('details')}>Details</button>}
-        {!active && options && (
-          <button className="primary" onClick={() => setOpen('form')}>
-            {latest ? 'Review again' : 'Review'}
-          </button>
-        )}
+        </ReviewSummary>
       </div>
       {open && (
         <Details pr={pr} onClose={() => setOpen(undefined)}>
@@ -267,12 +291,16 @@ function Card({ pr, options, latest, workerConnected }: CardProps) {
 // The queue in numbers, above the cards.
 function Summary({ items, latestReviews }: { items: PullRequest[]; latestReviews: Map<string, Review> }) {
   const reviews = items.map((pr) => latestReviews.get(pr.id))
+  const verdicts = items.map((pr, i) => reviews[i] && verdict(pr, reviews[i]))
   const tiles = [
     { label: 'Waiting', value: items.length, level: 'info' },
     { label: 'Requested from you', value: items.filter((pr) => pr.reasons.some((r) => r.kind === 'requested' && !r.viaTeam)).length, level: 'info' },
     { label: 'CI failing', value: items.filter((pr) => pr.ciState === 'FAILURE' || pr.ciState === 'ERROR').length, level: 'bad' },
     { label: 'Reviews running', value: reviews.filter((r) => r && isActive(r)).length, level: 'warn' },
     { label: 'Reviewed', value: reviews.filter((r) => r?.status === 'done').length, level: 'good' },
+    { label: 'Full review', value: verdicts.filter((v) => v?.label === 'Full review').length, level: 'bad' },
+    { label: 'Look closer', value: verdicts.filter((v) => v?.label === 'Look closer').length, level: 'warn' },
+    { label: 'Skim', value: verdicts.filter((v) => v?.label === 'Skim').length, level: 'good' },
   ]
   return (
     <div className="summary">

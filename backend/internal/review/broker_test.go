@@ -19,16 +19,17 @@ import (
 )
 
 type fakeStore struct {
-	mu       sync.Mutex
-	queued   []Review
-	canceled bool // the user canceled while the review was being prepared
-	prompt   string
-	finished map[int64]Outcome
-	failures int // FinishReview calls to fail, as when the database is down
-	calls    int // FinishReview calls
-	running  []int64
-	reviews  map[int64]Review // for Review
-	lines    DiffLines        // from StartReview
+	mu        sync.Mutex
+	queued    []Review
+	canceled  bool // the user canceled while the review was being prepared
+	prompt    string
+	finished  map[int64]Outcome
+	failures  int // FinishReview calls to fail, as when the database is down
+	calls     int // FinishReview calls
+	running   []int64
+	reviews   map[int64]Review // for Review
+	lines     DiffLines        // from StartReview
+	attention []Attention      // from StartReview
 }
 
 func (f *fakeStore) RunningReviews(context.Context) ([]int64, error) { return f.running, nil }
@@ -57,10 +58,10 @@ func (f *fakeStore) cancel() {
 	defer f.mu.Unlock()
 	f.canceled = true
 }
-func (f *fakeStore) StartReview(_ context.Context, _ int64, prompt string, lines DiffLines) (bool, error) {
+func (f *fakeStore) StartReview(_ context.Context, _ int64, prompt string, lines DiffLines, attention []Attention) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.prompt, f.lines = prompt, lines
+	f.prompt, f.lines, f.attention = prompt, lines, attention
 	return !f.canceled, nil
 }
 func (f *fakeStore) ReviewProgress(context.Context, int64, int) (bool, error) { return false, nil }
@@ -94,8 +95,8 @@ type fakeGitHub struct {
 }
 
 func (f fakeGitHub) PullRequest(_ context.Context, repo string, number int, sha string) (PR, error) {
-	return PR{Repo: repo, Number: number, HeadSHA: sha, Title: "Add retries", Diff: "diff",
-		Lines: DiffLines{"main.go": {SideRight: {{1, 2}}}}}, f.err
+	return PR{Repo: repo, Number: number, HeadSHA: sha, Title: "Add retries", Diff: "diff", DiffTruncated: true,
+		Lines: DiffLines{"main.go": {SideRight: {{1, 2}}}}, Files: ChangedFiles{"main.go": false, "go.mod": false}}, f.err
 }
 func (f fakeGitHub) Tarball(context.Context, string, string) (io.ReadCloser, error) {
 	time.Sleep(f.delay)
@@ -171,6 +172,10 @@ func TestBroker(t *testing.T) {
 			// The diff's lines are stored for the review's comments.
 			if !reflect.DeepEqual(st.lines, DiffLines{"main.go": {SideRight: {{1, 2}}}}) {
 				t.Errorf("stored lines = %v, want the PR's", st.lines)
+			}
+			// So are the points the changed files call for: the dependencies, and the diff too long for the prompt.
+			if len(st.attention) != 2 || st.attention[0].Title != "Dependencies" || st.attention[1].Title != "Diff too long for the prompt" {
+				t.Errorf("stored attention = %+v, want the PR's", st.attention)
 			}
 			// The review covers the commit the user saw in the queue.
 			if !strings.Contains(st.prompt, "head commit seen") || job.Prompt != st.prompt {
@@ -319,7 +324,7 @@ func TestBrokerGivesUpOnRefusedOutcome(t *testing.T) {
 	for st.outcome(1).Status == "" && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if o := st.outcome(1); o != (Outcome{Status: StatusFailed, Error: "the database refused the review's outcome", Tokens: 40}) {
+	if o := st.outcome(1); !reflect.DeepEqual(o, Outcome{Status: StatusFailed, Error: "the database refused the review's outcome", Tokens: 40}) {
 		t.Errorf("outcome = %+v, want a plain failure with the tokens", o)
 	}
 }
