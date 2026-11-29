@@ -76,8 +76,9 @@ func TestAPI(t *testing.T) {
 	if stop, err := api.Progress(ctx, 3, 1500); !stop || err != nil || b.progress != [2]int64{3, 1500} {
 		t.Errorf("Progress() = %v, %v, broker got %v; want stop and the report", stop, err, b.progress)
 	}
-	o := review.Outcome{Status: review.StatusDone, Result: "## Findings", Error: "", Tokens: 1500}
-	if err := api.Finish(ctx, 3, o); err != nil || b.finished[3] != o {
+	o := review.Outcome{Status: review.StatusDone, Result: "## Findings", Error: "", Tokens: 1500,
+		Attention: []review.Attention{{Kind: review.KindUnsure, Title: "Retries", Detail: "Bounded?", Source: review.SourceModel}}}
+	if err := api.Finish(ctx, 3, o); err != nil || !reflect.DeepEqual(b.finished[3], o) {
 		t.Errorf("Finish() = %v, broker got %+v; want %+v", err, b.finished[3], o)
 	}
 

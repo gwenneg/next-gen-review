@@ -123,6 +123,10 @@ type Review struct {
 	StartedAt       *time.Time `json:"startedAt"`
 	FinishedAt      *time.Time `json:"finishedAt"`
 	PostedURL       string     `json:"postedUrl"` // the GitHub review its comments were posted as
+	// The points to look at: from the changed files when the review starts, then from the AI.
+	Attention []Attention `json:"attention"`
+	Brief     *Brief      `json:"brief"` // from the AI's answer, null without one
+	Usage     *Usage      `json:"usage"` // null for a review that didn't run
 }
 
 // Active says whether the review is queued, preparing or running.
@@ -149,6 +153,8 @@ type Job struct {
 	Dir       string    `json:"dir"` // the read-only checkout
 	Prompt    string    `json:"prompt"`
 	Lines     DiffLines `json:"-"` // stored when the review starts, for posting its comments
+	// The points the changed files call for, stored when the review starts (FileAttention).
+	Attention []Attention `json:"-"`
 }
 
 // Outcome is how a run ended.
@@ -158,7 +164,26 @@ type Outcome struct {
 	Error  string  `json:"error"`
 	Tokens int     `json:"tokens"`
 	Drafts *Drafts `json:"drafts,omitempty"` // from a review that ended with claude's answer
+	// The AI's points to look at, added to the review's (Output.ModelAttention).
+	Attention []Attention `json:"attention,omitempty"`
+	Brief     *Brief      `json:"brief,omitempty"`
+	Usage     *Usage      `json:"usage,omitempty"` // nil when claude used no tokens
 }
+
+// Usage is what a run used, by kind of token, as claude reports it.
+type Usage struct {
+	Input      int `json:"input"`
+	CacheWrite int `json:"cacheWrite"`
+	CacheRead  int `json:"cacheRead"` // cheap, and not counted in the token cap
+	Output     int `json:"output"`
+	Thinking   int `json:"thinking"` // part of Output
+	// What the API would charge at list price, from claude's result. Nil when the run stopped
+	// before claude's result, such as at the token cap.
+	CostUSD *float64 `json:"costUsd"`
+}
+
+// Tokens is what counts toward the token cap: all but the cache reads.
+func (u Usage) Tokens() int { return u.Input + u.CacheWrite + u.Output }
 
 // PR is what the prompt says about the pull request. Everything but Repo and Number comes from
 // the PR author.
@@ -170,7 +195,8 @@ type PR struct {
 	Body          string
 	Diff          string
 	DiffTruncated bool
-	Lines         DiffLines // from the whole diff, even when Diff is cut
+	Lines         DiffLines    // from the whole diff, even when Diff is cut
+	Files         ChangedFiles // likewise; nil when the diff couldn't be read
 }
 
 // untrustedTag matches the start of anything a model could read as an <untrusted> tag, whatever
@@ -208,6 +234,35 @@ func Prompt(pr PR, userContext string) string {
 		"repository root. line is the line number in the PR's version of the file, with side RIGHT, or in the old version " +
 		"for a deleted line, with side LEFT. For a range, start_line is its first line, in the same hunk of the diff. Use " +
 		"lines the diff shows when you can. body says what is wrong and what to do, without the severity: that goes in " +
-		"severity. Leave comments empty when there is nothing to say about specific lines.\n")
+		"severity. Leave comments empty when there is nothing to say about specific lines.\n\n" +
+		"attention: the points the maintainer must look at themselves, most important first. They are shown on the PR's " +
+		"card, so the maintainer knows where to spend their time. kind is one of:\n" +
+		"- sensitive: the change touches an area where a mistake is costly, such as authentication, authorization, " +
+		"secrets, cryptography, input from outside a trust boundary, CI workflows, database migrations, deleting data, " +
+		"concurrency, public APIs or configuration defaults.\n" +
+		"- breaking: users or callers will see behavior change: a breaking API or format change, a new default, a migration.\n" +
+		"- unsure: you could not settle whether something is a problem. Say what you would need to know.\n" +
+		"- decision: a choice only the maintainer can make, such as the intent, the design, the scope or product behavior.\n" +
+		"- unchecked: something you could not verify with your tools, such as behavior that needs the code to run, or " +
+		"code outside the repository.\n" +
+		"- scope: the PR does something its title and description don't say.\n" +
+		"title is a few words. detail is one or two sentences: what to look at, and why. path is the file, when it is " +
+		"about one file. A finding goes here too only if it needs the maintainer's own judgement. Leave attention empty " +
+		"when nothing needs the maintainer's own look.\n\n" +
+		"brief: a quick read of the PR for the maintainer's dashboard. Each indicator has a level and a reason of one " +
+		"short sentence.\n" +
+		"- explain: what the PR does, in two or three short sentences, as you would explain it to someone who has never " +
+		"seen this code: plain words, no jargon or names of functions, and what changes for whom.\n" +
+		"- risk: how bad it would be if the change has a bug. high: data loss, security, an outage, or many users hit. " +
+		"medium: a visible bug in one feature. low: a mistake would be minor or caught at once.\n" +
+		"- confidence: how sure you are of your review. high only if you read all the changed code and what it calls " +
+		"and uses, and nothing is left unsure. medium if some parts are unsure or unchecked. low if you could not " +
+		"understand or check important parts. Never claim more confidence than you have.\n" +
+		"- tests: whether the changed behavior is tested: covered, partial, missing, or not_needed (no behavior changes, " +
+		"such as docs).\n" +
+		"- undo: easy if reverting the commit undoes it all. hard if it changes stored data, runs a migration, or " +
+		"publishes something others will use.\n" +
+		"- reach: who sees the change: internal (only the project's own code or developers), users, or other_systems " +
+		"(other services or programs that use this one).\n")
 	return b.String()
 }

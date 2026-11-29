@@ -61,6 +61,37 @@ export type ReviewOptions = {
   maxContextLength: number
 }
 
+// A point the maintainer should look at themselves. Keep in sync with backend/internal/review/attention.go.
+export type Attention = {
+  kind: string // sensitive, breaking, unsure, decision, unchecked or scope
+  title: string
+  detail: string
+  path?: string
+  source: string // "files": found in the changed files' paths, without the AI; "model": from the AI
+  checked: boolean // ticked by the maintainer on the page
+}
+
+// The AI's quick read of the PR. Keep in sync with briefLevels in backend/internal/review/attention.go.
+export type Indicator = { level: string; reason: string }
+export type Brief = {
+  explain: string
+  risk: Indicator // low, medium or high
+  confidence: Indicator // high, medium or low
+  tests: Indicator // covered, partial, missing or not_needed
+  undo: Indicator // easy or hard
+  reach: Indicator // internal, users or other_systems
+}
+
+// The tokens a review used, by kind. The token cap counts all but the cache reads.
+export type Usage = {
+  input: number
+  cacheWrite: number
+  cacheRead: number
+  output: number
+  thinking: number // part of output
+  costUsd: number | null // at API list price, from claude; null when the run stopped before claude's result
+}
+
 export type ReviewStatus = 'queued' | 'preparing' | 'running' | 'done' | 'failed' | 'canceled' | 'capped'
 
 export type Review = {
@@ -83,6 +114,9 @@ export type Review = {
   startedAt: string | null
   finishedAt: string | null
   postedUrl: string // the GitHub review its comments were posted as, or empty
+  attention: Attention[] // from the changed files when the review starts, then from the AI
+  brief: Brief | null // null when the AI gave no answer
+  usage: Usage | null // null when claude used no tokens, or for a review from before it was recorded
 }
 
 export type ReviewRequest = { prId: string; model: string; effort: string; tokenCap: number; context: string }
@@ -96,6 +130,9 @@ export const getReviews = (activeOnly = false) =>
   call<ReviewsResponse>('GET', activeOnly ? '/api/reviews?active=true' : '/api/reviews')
 export const startReview = (req: ReviewRequest) => call<Review>('POST', '/api/reviews', req)
 export const cancelReview = (id: number) => call<void>('POST', `/api/reviews/${id}/cancel`)
+// index is the point's place in review.attention, as the api sent it.
+export const checkAttention = (id: number, index: number, checked: boolean) =>
+  call<void>('PUT', `/api/reviews/${id}/attention/${index}`, { checked })
 
 // A review's comments for GitHub. Keep in sync with backend/internal/review/drafts.go.
 

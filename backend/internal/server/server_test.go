@@ -77,6 +77,7 @@ type fakeReviews struct {
 	err        error // returned by Reviews
 	created    int
 	activeOnly bool // the last list asked for active reviews only
+	checks     []string
 }
 
 func (f *fakeReviews) CreateReview(_ context.Context, req review.Request) (review.Review, error) {
@@ -100,6 +101,18 @@ func (f *fakeReviews) CancelReview(_ context.Context, id int64) (bool, error) {
 		return false, errors.New("conn closed")
 	}
 	return id == 9, nil
+}
+
+// Review 9 has two points to look at.
+func (f *fakeReviews) CheckAttention(_ context.Context, id int64, index int, checked bool) (bool, error) {
+	if id == 5 {
+		return false, errors.New("conn closed")
+	}
+	if id != 9 || index >= 2 {
+		return false, nil
+	}
+	f.checks = append(f.checks, fmt.Sprintf("%d/%d=%v", id, index, checked))
+	return true, nil
 }
 
 type fakeBroker struct {
@@ -264,6 +277,42 @@ func TestReviews(t *testing.T) {
 			}
 			if created, woke := reviews.created > 0, broker.wakes > 0; created != tt.created || woke != tt.woke {
 				t.Errorf("created a review: %v, woke the broker: %v; want %v, %v", created, woke, tt.created, tt.woke)
+			}
+		})
+	}
+}
+
+func TestCheckAttention(t *testing.T) {
+	tests := []struct {
+		name, path, body string
+		crossSite        bool
+		status           int
+		check            string // stored, or empty
+	}{
+		{"check", "/api/reviews/9/attention/1", `{"checked":true}`, false, http.StatusNoContent, "9/1=true"},
+		{"uncheck", "/api/reviews/9/attention/0", `{"checked":false}`, false, http.StatusNoContent, "9/0=false"},
+		{"unknown point", "/api/reviews/9/attention/2", `{"checked":true}`, false, http.StatusNotFound, ""},
+		{"bad index", "/api/reviews/9/attention/x", `{"checked":true}`, false, http.StatusBadRequest, ""},
+		{"no checked field", "/api/reviews/9/attention/0", `{}`, false, http.StatusBadRequest, ""},
+		{"from another site (CSRF)", "/api/reviews/9/attention/0", `{"checked":true}`, true, http.StatusForbidden, ""},
+		{"database down", "/api/reviews/5/attention/0", `{"checked":true}`, false, http.StatusInternalServerError, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newDeps()
+			req := httptest.NewRequest(http.MethodPut, tt.path, strings.NewReader(tt.body))
+			req.Host = "127.0.0.1:8080"
+			if tt.crossSite {
+				req.Header.Set("Sec-Fetch-Site", "cross-site")
+				req.Header.Set("Origin", "https://evil.example")
+			}
+			rec := httptest.NewRecorder()
+			New(d).ServeHTTP(rec, req)
+			if rec.Code != tt.status {
+				t.Errorf("status = %d, want %d (body %s)", rec.Code, tt.status, rec.Body.String())
+			}
+			if got := strings.Join(d.Reviews.(*fakeReviews).checks, ","); got != tt.check {
+				t.Errorf("stored %q, want %q", got, tt.check)
 			}
 		})
 	}

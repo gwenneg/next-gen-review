@@ -20,13 +20,13 @@ var (
 )
 
 const reviewColumns = `id, pr_id, repo, number, head_sha, model, effort, token_cap, context, status,
-	cancel_requested, session_id::text, tokens_used, result, error, created_at, started_at, finished_at, posted_url`
+	cancel_requested, session_id::text, tokens_used, result, error, created_at, started_at, finished_at, posted_url, attention, brief, usage`
 
 func scanReview(row pgx.CollectableRow) (review.Review, error) {
 	var r review.Review
 	err := row.Scan(&r.ID, &r.PRID, &r.Repo, &r.Number, &r.HeadSHA, &r.Model, &r.Effort, &r.TokenCap, &r.Context,
 		&r.Status, &r.CancelRequested, &r.SessionID, &r.TokensUsed, &r.Result, &r.Error, &r.CreatedAt, &r.StartedAt,
-		&r.FinishedAt, &r.PostedURL)
+		&r.FinishedAt, &r.PostedURL, &r.Attention, &r.Brief, &r.Usage)
 	return r, err
 }
 
@@ -100,14 +100,14 @@ func (s *Store) ClaimReview(ctx context.Context) (review.Review, bool, error) {
 	return r, err == nil, err
 }
 
-// StartReview stores the prompt and the diff's lines, and moves the review to running. It returns
-// false if the user canceled it while it was being prepared.
-func (s *Store) StartReview(ctx context.Context, id int64, prompt string, lines review.DiffLines) (bool, error) {
+// StartReview stores the prompt, the diff's lines and the points the changed files call for, and
+// moves the review to running. It returns false if the user canceled it while it was being prepared.
+func (s *Store) StartReview(ctx context.Context, id int64, prompt string, lines review.DiffLines, attention []review.Attention) (bool, error) {
 	if lines == nil {
 		lines = review.DiffLines{}
 	}
-	return s.update(ctx, `UPDATE reviews SET status = 'running', prompt = $2, diff_lines = $3
-		WHERE id = $1 AND status = 'preparing' AND NOT cancel_requested`, id, prompt, lines)
+	return s.update(ctx, `UPDATE reviews SET status = 'running', prompt = $2, diff_lines = $3, attention = $4
+		WHERE id = $1 AND status = 'preparing' AND NOT cancel_requested`, id, prompt, lines, cleanAttention(attention))
 }
 
 // CancelRequested says whether the user asked to cancel the review.
@@ -142,18 +142,29 @@ func (s *Store) CancelReview(ctx context.Context, id int64) (bool, error) {
 		WHERE id = $1 AND status IN ('queued', 'preparing', 'running')`, id)
 }
 
-// FinishReview stores how a review ended, with the comments the AI drafted. The texts come from
+// FinishReview stores how a review ended and the tokens it used, with the comments the AI drafted, its brief, and its
+// points to look at, added to those from the changed files. The texts come from
 // claude and from file names in the PR, so NUL bytes and invalid UTF-8, which Postgres refuses in
 // text, are dropped or replaced.
 func (s *Store) FinishReview(ctx context.Context, id int64, o review.Outcome) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE reviews SET status = $2, result = $3, error = $4, tokens_used = $5,
-			finished_at = now() WHERE id = $1 AND status IN ('preparing', 'running')`, id, o.Status, text(o.Result), text(o.Error), o.Tokens)
+		tag, err := tx.Exec(ctx, `UPDATE reviews SET status = $2, result = $3, error = $4, tokens_used = $5, usage = $6,
+			finished_at = now() WHERE id = $1 AND status IN ('preparing', 'running')`, id, o.Status, text(o.Result), text(o.Error), o.Tokens, o.Usage)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
 			return fmt.Errorf("review %d: %w", id, review.ErrNotActive)
+		}
+		if o.Brief != nil {
+			if _, err := tx.Exec(ctx, `UPDATE reviews SET brief = $2 WHERE id = $1`, id, cleanBrief(*o.Brief)); err != nil {
+				return err
+			}
+		}
+		if len(o.Attention) > 0 {
+			if _, err := tx.Exec(ctx, `UPDATE reviews SET attention = attention || $2::jsonb WHERE id = $1`, id, cleanAttention(o.Attention)); err != nil {
+				return err
+			}
 		}
 		if o.Drafts != nil {
 			if _, err := tx.Exec(ctx, `UPDATE reviews SET main_comment = $2 WHERE id = $1`, id, text(o.Drafts.Main)); err != nil {
@@ -170,6 +181,16 @@ func (s *Store) FinishReview(ctx context.Context, id int64, o review.Outcome) er
 	return err
 }
 
+// CheckAttention ticks or unticks the review's point at index, as stored. It returns false if the
+// review or the point doesn't exist.
+func (s *Store) CheckAttention(ctx context.Context, id int64, index int, checked bool) (bool, error) {
+	if index < 0 { // jsonb_set counts a negative index from the end
+		return false, nil
+	}
+	return s.update(ctx, `UPDATE reviews SET attention = jsonb_set(attention, ARRAY[$2::int::text, 'checked'], to_jsonb($3::bool))
+		WHERE id = $1 AND $2 < jsonb_array_length(attention)`, id, index, checked)
+}
+
 // update runs an UPDATE of a review and, if it changed one, adds the event in the same
 // transaction. So a failed event can't leave a change saved that the caller thinks failed.
 func (s *Store) update(ctx context.Context, sql string, args ...any) (changed bool, err error) {
@@ -182,6 +203,26 @@ func (s *Store) update(ctx context.Context, sql string, args ...any) (changed bo
 		return addEvent(ctx, tx, review.EventChanged)
 	})
 	return changed && err == nil, err
+}
+
+// cleanAttention makes the points storable in JSONB, which refuses NUL bytes too. It never returns
+// nil, which would be stored as null.
+func cleanAttention(in []review.Attention) []review.Attention {
+	out := make([]review.Attention, 0, len(in))
+	for _, a := range in {
+		out = append(out, review.Attention{Kind: text(a.Kind), Title: text(a.Title), Detail: text(a.Detail),
+			Path: text(a.Path), Source: text(a.Source)})
+	}
+	return out
+}
+
+// cleanBrief makes the brief storable in JSONB, which refuses NUL bytes.
+func cleanBrief(b review.Brief) review.Brief {
+	clean := func(i review.Indicator) review.Indicator {
+		return review.Indicator{Level: text(i.Level), Reason: text(i.Reason)}
+	}
+	return review.Brief{Explain: text(b.Explain), Risk: clean(b.Risk), Confidence: clean(b.Confidence),
+		Tests: clean(b.Tests), Undo: clean(b.Undo), Reach: clean(b.Reach)}
 }
 
 // text makes s storable in a Postgres text column.

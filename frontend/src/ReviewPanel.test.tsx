@@ -64,12 +64,17 @@ describe('ReviewPanel', () => {
   })
 
   it('shows a finished review as Markdown, with its error', () => {
-    const done = review({ status: 'capped', result: '## Findings\n\nNone.', error: 'stopped at the token cap of 500000', headSha: 'old' })
+    const attention = [{ kind: 'sensitive', title: 'CI workflows', detail: 'Workflows run with secrets.', path: '.github/workflows/ci.yml', source: 'files', checked: false }]
+    const done = review({ status: 'capped', result: '## Findings\n\nNone.', error: 'stopped at the token cap of 500000', headSha: 'old', attention })
     render(<ReviewPanel pr={pr} options={options} latest={done} workerConnected />)
     expect(screen.getByRole('heading', { name: 'Findings' })).toBeTruthy()
     expect(screen.getByText('stopped at the token cap of 500000')).toBeTruthy()
     expect(screen.getByText(/Stopped at the token cap/)).toBeTruthy()
     expect(screen.getByText(/on an older commit/)).toBeTruthy()
+    // The details give every point with why, where and who found it.
+    expect(screen.getByText('Workflows run with secrets.')).toBeTruthy()
+    expect(screen.getByText('.github/workflows/ci.yml')).toBeTruthy()
+    expect(screen.getByText(/Found in the changed files/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Review again' })).toBeTruthy()
   })
 

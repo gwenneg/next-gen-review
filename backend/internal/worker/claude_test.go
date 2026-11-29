@@ -39,11 +39,21 @@ const (
 	initAPIKey = `{"type":"system","subtype":"init","apiKeySource":"ANTHROPIC_API_KEY"}`
 	// m1 counts 100+50+10 = 160 tokens (cache reads are not counted). claude repeats a message's
 	// usage for each of its content blocks, so m1 appears twice.
-	m1a    = `{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Looking at the diff."}],"usage":{"input_tokens":100,"cache_creation_input_tokens":50,"cache_read_input_tokens":9000,"output_tokens":10}}}`
-	m1b    = `{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use"}],"usage":{"input_tokens":100,"cache_creation_input_tokens":50,"cache_read_input_tokens":9000,"output_tokens":10}}}`
-	m2     = `{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"Done."}],"usage":{"input_tokens":10,"output_tokens":5}}}`
-	result = `{"type":"result","subtype":"success","is_error":false,"result":"{...}",` +
+	m1a = `{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Looking at the diff."}],"usage":{"input_tokens":100,"cache_creation_input_tokens":50,"cache_read_input_tokens":9000,"output_tokens":10,"output_tokens_details":{"thinking_tokens":4}}}}`
+	m1b = `{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use"}],"usage":{"input_tokens":100,"cache_creation_input_tokens":50,"cache_read_input_tokens":9000,"output_tokens":10,"output_tokens_details":{"thinking_tokens":4}}}}`
+	m2  = `{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"Done."}],"usage":{"input_tokens":10,"output_tokens":5}}}`
+	// The result's usage is the run's real one: the messages' output is counted as they start.
+	result = `{"type":"result","subtype":"success","is_error":false,"result":"{...}","total_cost_usd":0.12,` +
+		`"usage":{"input_tokens":110,"cache_creation_input_tokens":50,"cache_read_input_tokens":9000,"output_tokens":400,"output_tokens_details":{"thinking_tokens":300}},` +
 		`"structured_output":{"review":"## Findings\nNone.","summary":"","comments":[]}}`
+)
+
+// The usage of m1 alone, of m2 alone, and result's.
+var (
+	m1Usage   = &review.Usage{Input: 100, CacheWrite: 50, CacheRead: 9000, Output: 10, Thinking: 4}
+	m2Usage   = &review.Usage{Input: 10, Output: 5}
+	cost      = 0.12
+	doneUsage = &review.Usage{Input: 110, CacheWrite: 50, CacheRead: 9000, Output: 400, Thinking: 300, CostUSD: &cost}
 )
 
 func TestRun(t *testing.T) {
@@ -63,23 +73,24 @@ func TestRun(t *testing.T) {
 		want     review.Outcome
 	}{
 		{"done", fakeClaude(t, false, initOK, m1a, m1b, m2, result), 1000, never, false,
-			review.Outcome{Status: review.StatusDone, Result: "## Findings\nNone.", Tokens: 175, Drafts: &review.Drafts{Comments: []review.Comment{}}}},
+			review.Outcome{Status: review.StatusDone, Result: "## Findings\nNone.", Tokens: 560, Drafts: &review.Drafts{Comments: []review.Comment{}},
+				Usage: doneUsage}},
 		// Events claude already sent before being stopped are still counted.
 		{"API key instead of the subscription", fakeClaude(t, true, initAPIKey, m1a), 1000, never, false,
-			review.Outcome{Status: review.StatusFailed, Result: "Looking at the diff.", Tokens: 160,
+			review.Outcome{Status: review.StatusFailed, Result: "Looking at the diff.", Tokens: 160, Usage: m1Usage,
 				Error: `stopped: claude was not using the subscription token (apiKeySource "ANTHROPIC_API_KEY")`}},
 		{"token cap", fakeClaude(t, true, initOK, m1a), 100, never, false,
-			review.Outcome{Status: review.StatusCapped, Result: "Looking at the diff.", Error: "stopped at the token cap of 100", Tokens: 160}},
+			review.Outcome{Status: review.StatusCapped, Result: "Looking at the diff.", Error: "stopped at the token cap of 100", Tokens: 160, Usage: m1Usage}},
 		// Cancel is seen while claude prints nothing, as during a long thinking turn.
 		{"canceled while claude is silent", fakeClaude(t, true, initOK, m1a), 1000, cancelAfterEvents(), false,
-			review.Outcome{Status: review.StatusCanceled, Result: "Looking at the diff.", Tokens: 160}},
+			review.Outcome{Status: review.StatusCanceled, Result: "Looking at the diff.", Tokens: 160, Usage: m1Usage}},
 		{"timeout", timeout, 1000, never, false,
 			review.Outcome{Status: review.StatusFailed, Error: "stopped after 1s"}},
 		{"worker shut down", fakeClaude(t, true, initOK), 1000, never, true,
 			review.Outcome{Status: review.StatusFailed, Error: "stopped: the worker was shut down"}},
 		// claude then blocks writing to the pipe nobody reads.
 		{"output line too long", fakeClaude(t, true, initOK, m1a, long, m2), 1000, never, false,
-			review.Outcome{Status: review.StatusFailed, Result: "Looking at the diff.", Tokens: 160,
+			review.Outcome{Status: review.StatusFailed, Result: "Looking at the diff.", Tokens: 160, Usage: m1Usage,
 				Error: "stopped: could not read claude's output: bufio.Scanner: token too long"}},
 	}
 	for _, tt := range tests {
@@ -157,7 +168,9 @@ func TestRunWithoutResult(t *testing.T) {
 // With the schema, claude's answer is the review text and the drafts for GitHub.
 func TestRunStructured(t *testing.T) {
 	answer := `{"type":"result","subtype":"success","is_error":false,"result":"{...}","structured_output":` +
-		`{"review":"## Findings\nOne.","summary":"Please fix the retry.","comments":[{"path":"a.go","line":3,"side":"RIGHT","severity":"High","body":"Retries forever."}]}}`
+		`{"review":"## Findings\nOne.","summary":"Please fix the retry.","comments":[{"path":"a.go","line":3,"side":"RIGHT","severity":"High","body":"Retries forever."}],` +
+		`"attention":[{"kind":"unsure","title":"Retry budget","detail":"Is 5 enough?","path":"a.go"}],` +
+		`"brief":{"explain":"It retries.","risk":{"level":"low","reason":"Small."}}}}`
 	c := fakeClaude(t, false, initOK, m2, answer)
 	job := review.Job{ID: 1, Model: "sonnet", Effort: "medium", TokenCap: 1000, SessionID: "s", Dir: t.TempDir(), Prompt: "review"}
 	got := c.Run(t.Context(), job, func(context.Context, int) (bool, error) { return false, nil })
@@ -165,6 +178,13 @@ func TestRunStructured(t *testing.T) {
 		{Path: "a.go", Line: 3, Side: review.SideRight, Body: "[High] Retries forever."}}}
 	if got.Status != review.StatusDone || got.Result != "## Findings\nOne." || got.Drafts == nil || !reflect.DeepEqual(*got.Drafts, want) {
 		t.Errorf("Run() = %+v, drafts %+v", got, got.Drafts)
+	}
+	wantAttention := []review.Attention{{Kind: review.KindUnsure, Title: "Retry budget", Detail: "Is 5 enough?", Path: "a.go", Source: review.SourceModel}}
+	if !reflect.DeepEqual(got.Attention, wantAttention) {
+		t.Errorf("Run() attention = %+v, want %+v", got.Attention, wantAttention)
+	}
+	if b := got.Brief; b == nil || b.Explain != "It retries." || b.Risk != (review.Indicator{Level: "low", Reason: "Small."}) {
+		t.Errorf("Run() brief = %+v, want the AI's", b)
 	}
 	args, _ := os.ReadFile(filepath.Join(filepath.Dir(c.Bin), "args"))
 	if !strings.Contains(string(args), "--json-schema "+review.OutputSchema) {
@@ -178,9 +198,9 @@ func TestRunWithoutStructuredOutput(t *testing.T) {
 	job := review.Job{ID: 1, Model: "sonnet", Effort: "medium", TokenCap: 1000, SessionID: "s", Dir: t.TempDir(), Prompt: "review"}
 	never := func(context.Context, int) (bool, error) { return false, nil }
 	for result, want := range map[string]review.Outcome{
-		"## Findings\nNone.": {Status: review.StatusDone, Result: "## Findings\nNone.", Tokens: 15,
+		"## Findings\nNone.": {Status: review.StatusDone, Result: "## Findings\nNone.", Tokens: 15, Usage: m2Usage,
 			Error: "claude didn't return its answer in the expected format: no comments were drafted for GitHub"},
-		"": {Status: review.StatusFailed, Error: "claude returned no answer", Tokens: 15},
+		"": {Status: review.StatusFailed, Error: "claude returned no answer", Tokens: 15, Usage: m2Usage},
 	} {
 		line, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": result})
 		if got := fakeClaude(t, false, initOK, m2, string(line)).Run(t.Context(), job, never); !reflect.DeepEqual(got, want) {

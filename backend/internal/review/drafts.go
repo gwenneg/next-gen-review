@@ -3,6 +3,7 @@ package review
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -49,19 +50,29 @@ type Drafts struct {
 // diff, by path and side, as ranges of line numbers.
 type DiffLines map[string]map[string][][2]int
 
-// ParseDiffLines reads the hunks of a git diff.
-func ParseDiffLines(diff string) (DiffLines, error) {
-	files, _, err := gitdiff.Parse(strings.NewReader(diff))
+// ChangedFiles are all the paths a diff changes, old and new: renamed, binary and mode-only
+// changes too, which have no lines. A path maps to whether the diff only removes from it: it deletes
+// the file, or only removes lines.
+type ChangedFiles map[string]bool
+
+// ParseDiff reads a git diff: the lines comments can go on, and the files it changes.
+func ParseDiff(diff string) (DiffLines, ChangedFiles, error) {
+	parsed, _, err := gitdiff.Parse(strings.NewReader(diff))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	lines := DiffLines{}
-	for _, f := range files {
+	lines, files := DiffLines{}, ChangedFiles{}
+	for _, f := range parsed {
 		path := f.NewName
 		if f.IsDelete {
 			path = f.OldName
 		}
+		if f.OldName != "" && f.OldName != path {
+			files[f.OldName] = false // moved away: its content lives on at path
+		}
+		removesOnly := f.IsDelete || len(f.TextFragments) > 0
 		for _, h := range f.TextFragments {
+			removesOnly = removesOnly && h.LinesAdded == 0
 			if h.NewLines > 0 {
 				lines.add(path, SideRight, int(h.NewPosition), int(h.NewPosition+h.NewLines-1))
 			}
@@ -69,8 +80,9 @@ func ParseDiffLines(diff string) (DiffLines, error) {
 				lines.add(path, SideLeft, int(h.OldPosition), int(h.OldPosition+h.OldLines-1))
 			}
 		}
+		files[path] = removesOnly
 	}
-	return lines, nil
+	return lines, files, nil
 }
 
 func (d DiffLines) add(path, side string, first, last int) {
@@ -147,6 +159,18 @@ type Output struct {
 		Severity  string `json:"severity"`
 		Body      string `json:"body"`
 	} `json:"comments"`
+	Attention []Attention `json:"attention"` // the points the maintainer must look at, see ModelAttention
+	Brief     *Brief      `json:"brief"`
+}
+
+// ModelAttention returns the points of the AI's answer, marked as its own, at most MaxAttention.
+func (o Output) ModelAttention() []Attention {
+	var out []Attention
+	for _, a := range o.Attention[:min(len(o.Attention), MaxAttention)] {
+		a.Source = SourceModel
+		out = append(out, a)
+	}
+	return out
 }
 
 // Drafts turns claude's comments into drafts, each starting with its severity.
@@ -167,7 +191,7 @@ var OutputSchema = func() string {
 	str := map[string]any{"type": "string"}
 	schema := map[string]any{
 		"type":     "object",
-		"required": []string{"review", "summary", "comments"},
+		"required": []string{"review", "summary", "comments", "attention", "brief"},
 		"properties": map[string]any{
 			"review":  map[string]any{"type": "string", "minLength": 1},
 			"summary": str,
@@ -186,8 +210,34 @@ var OutputSchema = func() string {
 					},
 				},
 			},
+			"attention": map[string]any{
+				"type":     "array",
+				"maxItems": MaxAttention,
+				"items": map[string]any{
+					"type":     "object",
+					"required": []string{"kind", "title", "detail"},
+					"properties": map[string]any{
+						"kind":   map[string]any{"enum": AttentionKinds},
+						"title":  map[string]any{"type": "string", "minLength": 1},
+						"detail": str,
+						"path":   str,
+					},
+				},
+			},
 		},
 	}
+	brief := map[string]any{"explain": map[string]any{"type": "string", "minLength": 1}}
+	required := []string{"explain"}
+	for name, levels := range briefLevels {
+		brief[name] = map[string]any{
+			"type":       "object",
+			"required":   []string{"level", "reason"},
+			"properties": map[string]any{"level": map[string]any{"enum": levels}, "reason": str},
+		}
+		required = append(required, name)
+	}
+	slices.Sort(required)
+	schema["properties"].(map[string]any)["brief"] = map[string]any{"type": "object", "required": required, "properties": brief}
 	b, err := json.Marshal(schema)
 	if err != nil {
 		panic(err)
