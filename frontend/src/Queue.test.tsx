@@ -55,7 +55,8 @@ describe('Queue', () => {
     expect(screen.queryByRole('heading', { name: 'Findings' })).toBeNull()
     // An ended review shows its tokens, without a meter. claude gives the cost only at its result.
     expect(screen.queryByRole('meter')).toBeNull()
-    expect(screen.getByText('600,000 tokens').parentElement!.textContent).toBe('600,000 tokens · cost unknown: the run stopped early')
+    expect(screen.getByText(/600,000 tokens/).parentElement!.textContent).toBe('about 600,000 tokens · cost unknown: the run stopped early')
+    expect(screen.getByText(/the output of its last message is an estimate/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Details' }))
     expect(screen.getByRole('dialog', { name: 'Review of o/r#7' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Findings' })).toBeTruthy()
@@ -118,6 +119,7 @@ describe('Queue', () => {
     expect(screen.getByText('182,400 tokens').parentElement!.textContent).toBe('182,400 tokens · $2.31 at API list price')
     expect(screen.getByText('Cache reads').nextSibling!.textContent).toBe('512,000')
     expect(screen.getByText('of which thinking: 71,200')).toBeTruthy()
+    expect(screen.queryByText(/is an estimate/)).toBeNull() // claude's own count
     // A tick is saved by the point's index in the review's list, not its place on the card.
     const unticked = screen.getByRole('checkbox', { checked: false })
     await userEvent.click(unticked)

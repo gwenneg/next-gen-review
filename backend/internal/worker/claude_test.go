@@ -42,11 +42,24 @@ const (
 	m1a = `{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Looking at the diff."}],"usage":{"input_tokens":100,"cache_creation_input_tokens":50,"cache_read_input_tokens":9000,"output_tokens":10,"output_tokens_details":{"thinking_tokens":4}}}}`
 	m1b = `{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use"}],"usage":{"input_tokens":100,"cache_creation_input_tokens":50,"cache_read_input_tokens":9000,"output_tokens":10,"output_tokens_details":{"thinking_tokens":4}}}}`
 	m2  = `{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"Done."}],"usage":{"input_tokens":10,"output_tokens":5}}}`
-	// The result's usage is the run's real one: the messages' output is counted as they start.
+	// m3 is streamed as it's written. Its thinking counts at claude's estimate, 50 tokens, and its
+	// text at 2.5 bytes a token: 600 bytes make 240 tokens. Plus 10 of input. When it ends, claude's
+	// own count replaces the estimate, here lower: 90 output, of which 20 thinking.
+	m3Think = `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"","estimated_tokens":50}}}`
+	// The last thinking delta has no estimate.
+	m3ThinkEnd = `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"","estimated_tokens":null}}}`
+	m3Start    = `{"type":"stream_event","event":{"type":"message_start","message":{"id":"m3","usage":{"input_tokens":10,"output_tokens":1}}}}`
+	m3         = `{"type":"assistant","message":{"id":"m3","content":[{"type":"text","text":"Writing."}],"usage":{"input_tokens":10,"output_tokens":1}}}`
+	m3End      = `{"type":"stream_event","event":{"type":"message_delta","usage":{"input_tokens":10,"output_tokens":90,"output_tokens_details":{"thinking_tokens":20}}}}`
+	// The result's usage is the run's own count.
 	result = `{"type":"result","subtype":"success","is_error":false,"result":"{...}","total_cost_usd":0.12,` +
 		`"usage":{"input_tokens":110,"cache_creation_input_tokens":50,"cache_read_input_tokens":9000,"output_tokens":400,"output_tokens_details":{"thinking_tokens":300}},` +
 		`"structured_output":{"review":"## Findings\nNone.","summary":"","comments":[]}}`
 )
+
+// m3Text is 300 characters of m3's text.
+var m3Text = `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"` +
+	strings.Repeat("abc ", 75) + `"}}}`
 
 // The usage of m1 alone, of m2 alone, and result's.
 var (
@@ -81,6 +94,13 @@ func TestRun(t *testing.T) {
 				Error: `stopped: claude was not using the subscription token (apiKeySource "ANTHROPIC_API_KEY")`}},
 		{"token cap", fakeClaude(t, true, initOK, m1a), 100, never, false,
 			review.Outcome{Status: review.StatusCapped, Result: "Looking at the diff.", Error: "stopped at the token cap of 100", Tokens: 160, Usage: m1Usage}},
+		// A message counts while claude writes it, so a long one can't run past the cap.
+		{"token cap while claude writes", fakeClaude(t, true, initOK, m3Start, m3Think, m3ThinkEnd, m3Text, m3Text), 280, never, false,
+			review.Outcome{Status: review.StatusCapped, Error: "stopped at the token cap of 280", Tokens: 300,
+				Usage: &review.Usage{Input: 10, Output: 290, Thinking: 50}}},
+		{"a message's own count once it ends", fakeClaude(t, true, initOK, m3Start, m3Think, m3Text, m3, m3End), 1000, cancelAfterEvents(), false,
+			review.Outcome{Status: review.StatusCanceled, Result: "Writing.", Tokens: 100,
+				Usage: &review.Usage{Input: 10, Output: 90, Thinking: 20}}},
 		// Cancel is seen while claude prints nothing, as during a long thinking turn.
 		{"canceled while claude is silent", fakeClaude(t, true, initOK, m1a), 1000, cancelAfterEvents(), false,
 			review.Outcome{Status: review.StatusCanceled, Result: "Looking at the diff.", Tokens: 160, Usage: m1Usage}},
@@ -112,6 +132,9 @@ func TestRun(t *testing.T) {
 			args, _ := os.ReadFile(filepath.Join(filepath.Dir(tt.claude.Bin), "args"))
 			if !strings.Contains(string(args), "--restricted --safe-mode") {
 				t.Errorf("claude args = %s, want --restricted --safe-mode", args)
+			}
+			if !strings.Contains(string(args), "--include-partial-messages") {
+				t.Errorf("claude args = %s, want the messages streamed as they're written", args)
 			}
 			if time.Since(start) > 5*time.Second {
 				t.Error("the run was not stopped: it waited for the fake claude to exit")
