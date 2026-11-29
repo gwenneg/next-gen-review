@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/review"
 )
 
 // fakeClaude writes a script that saves its arguments to args, prints the given stream-json lines,

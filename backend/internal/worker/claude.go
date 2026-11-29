@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/review"
 )
 
 // Env returns the only environment claude gets. Building it from scratch keeps any API key

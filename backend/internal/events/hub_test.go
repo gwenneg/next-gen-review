@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/dbtest"
+	"github.com/gwenneg/nodsure/backend/internal/dbtest"
 )
 
 var pool *pgxpool.Pool

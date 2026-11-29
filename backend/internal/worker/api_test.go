@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
-	"github.com/gwenneg/next-gen-review/backend/internal/server"
+	"github.com/gwenneg/nodsure/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/server"
 )
 
 // fakeBroker stands in for the api's broker behind its real internal handlers.

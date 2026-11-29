@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
-	"github.com/gwenneg/next-gen-review/backend/internal/server"
-	"github.com/gwenneg/next-gen-review/backend/internal/worker"
+	"github.com/gwenneg/nodsure/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/server"
+	"github.com/gwenneg/nodsure/backend/internal/worker"
 )
 
 // fakeBroker hands out the queued jobs, failing the first fails calls to Next, and refusing to

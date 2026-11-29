@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/review"
 )
 
 // fakeGitHub answers the viewer and search GraphQL queries, the latter by query string (with an

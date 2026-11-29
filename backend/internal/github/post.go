@@ -11,7 +11,7 @@ import (
 
 	"github.com/cli/go-gh/v2/pkg/api"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/review"
 )
 
 // Poster posts reviews to GitHub with its own token (GH_REVIEW_TOKEN), which can write PR reviews.

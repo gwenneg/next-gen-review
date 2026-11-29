@@ -13,9 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/dbtest"
-	"github.com/gwenneg/next-gen-review/backend/internal/github"
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/dbtest"
+	"github.com/gwenneg/nodsure/backend/internal/github"
+	"github.com/gwenneg/nodsure/backend/internal/review"
 )
 
 var pool *pgxpool.Pool

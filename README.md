@@ -1,6 +1,8 @@
-# next-gen-review
+# NodSure
 
-A tool that prepares your merge decision on pull requests. The AI never decides: it gathers the evidence, says what's settled and what isn't, and asks you only what it can't settle. `next-gen-review` is a working name.
+**From not sure to a sure nod.**
+
+NodSure helps you approve pull requests faster and better. It gathers the evidence, says what's settled and what isn't, and asks you only what it can't settle. When it's sure, you'll be able to let it approve on its own.
 
 Status: early skeleton. The stack starts, but there's no review feature yet.
 

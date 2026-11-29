@@ -24,8 +24,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/review"
-	"github.com/gwenneg/next-gen-review/backend/internal/worker"
+	"github.com/gwenneg/nodsure/backend/internal/review"
+	"github.com/gwenneg/nodsure/backend/internal/worker"
 )
 
 const noToken = "CLAUDE_CODE_OAUTH_TOKEN is not set: run `claude setup-token` on your laptop, put the token in .env, and restart the stack"

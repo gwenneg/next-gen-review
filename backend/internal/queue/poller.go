@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gwenneg/next-gen-review/backend/internal/github"
-	"github.com/gwenneg/next-gen-review/backend/internal/store"
+	"github.com/gwenneg/nodsure/backend/internal/github"
+	"github.com/gwenneg/nodsure/backend/internal/store"
 )
 
 // Source fetches the queue from GitHub.
